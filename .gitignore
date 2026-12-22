@@ -1,0 +1,20 @@
+# Raw datasets & other model checkpoints/logs
+nl-to-sql/data/
+nl-to-sql/outputs/*
+!nl-to-sql/outputs/nl_to_sql_lora_2epochs/
+*.sqlite
+*.zip
+
+# Node & Frontend
+node_modules/
+dist/
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# VS Code / extension runtime files
+.github/
