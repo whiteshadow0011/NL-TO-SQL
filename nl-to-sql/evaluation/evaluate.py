@@ -18,15 +18,19 @@ from peft import PeftModel
 # ==========================================
 
 MODEL_NAME = "Qwen/Qwen2.5-Coder-0.5B-Instruct"
-ADAPTER_PATH = "outputs/nl_to_sql_lora_2epochs"
+
+ADAPTER_DIR = "outputs/nl_to_sql_lora_2epochs"
+
 DATASET_PATH = "data/processed_dataset"
 
+PROJECT_DIR = Path(".")
+
 DATABASE_ROOTS = [
-    Path("data/spider/database"),
-    Path("data/spider/test_database")
+    PROJECT_DIR / "data/spider/database",
+    PROJECT_DIR / "data/spider/test_database"
 ]
 
-MAX_EXAMPLES = 100
+MAX_EXAMPLES = 1659
 MAX_NEW_TOKENS = 256
 RANDOM_SEED = 42
 
@@ -51,13 +55,15 @@ base_model = AutoModelForCausalLM.from_pretrained(
 
 base_model.to(device)
 
-print("\nLoading fine-tuned LoRA adapter...")
+print("\nLoading 2-epoch LoRA adapter...")
 model = PeftModel.from_pretrained(
     base_model,
-    ADAPTER_PATH
+    ADAPTER_DIR
 )
 
 model.eval()
+
+print("Model loaded successfully!")
 
 
 # ==========================================
@@ -90,18 +96,17 @@ def normalize_sql(sql):
 
 
 def clean_generated_sql(sql):
-    """
-    Remove markdown fences and explanatory text.
-    Keep the first SELECT or WITH statement.
-    """
-
     sql = sql.strip()
 
-    # Remove markdown code fences
-    sql = re.sub(r"```(?:sql)?", "", sql, flags=re.IGNORECASE)
+    sql = re.sub(
+        r"```(?:sql)?",
+        "",
+        sql,
+        flags=re.IGNORECASE
+    )
+
     sql = sql.replace("```", "").strip()
 
-    # Locate the SQL statement
     match = re.search(
         r"\b(SELECT|WITH)\b",
         sql,
@@ -115,10 +120,6 @@ def clean_generated_sql(sql):
 
 
 def find_database(db_id):
-    """
-    Find the SQLite database corresponding to db_id.
-    """
-
     for root in DATABASE_ROOTS:
         db_path = root / db_id / f"{db_id}.sqlite"
 
@@ -133,21 +134,13 @@ def find_database(db_id):
 # ==========================================
 
 def execute_sql(sql, db_path):
-    """
-    Execute a read-only SQL query against SQLite.
-
-    Returns:
-        success, rows, error
-    """
 
     sql = clean_generated_sql(sql)
 
-    # Only allow SELECT and WITH queries
     if not re.match(r"^\s*(SELECT|WITH)\b", sql, re.IGNORECASE):
         return False, None, "Invalid or unsupported SQL statement"
 
     try:
-        # Open database in read-only mode
         database_uri = db_path.resolve().as_uri() + "?mode=ro"
 
         connection = sqlite3.connect(
@@ -158,9 +151,7 @@ def execute_sql(sql, db_path):
 
         try:
             cursor = connection.cursor()
-
             cursor.execute(sql)
-
             rows = cursor.fetchall()
 
             return True, rows, ""
@@ -177,9 +168,6 @@ def execute_sql(sql, db_path):
 # ==========================================
 
 def normalize_value(value):
-    """
-    Normalize SQLite values for comparison.
-    """
 
     if isinstance(value, float):
         return round(value, 6)
@@ -191,23 +179,18 @@ def normalize_value(value):
 
 
 def normalize_rows(rows):
+
     return [
         tuple(normalize_value(value) for value in row)
         for row in rows
     ]
 
 
-def compare_execution_results(expected_rows, predicted_rows, expected_sql):
-    """
-    Compare query results.
-
-    If expected SQL has ORDER BY:
-        Compare rows in order.
-
-    Otherwise:
-        Compare rows without considering order,
-        while preserving duplicate rows.
-    """
+def compare_execution_results(
+    expected_rows,
+    predicted_rows,
+    expected_sql
+):
 
     expected_rows = normalize_rows(expected_rows)
     predicted_rows = normalize_rows(predicted_rows)
@@ -226,17 +209,12 @@ def compare_execution_results(expected_rows, predicted_rows, expected_sql):
 # 7. EVALUATION COUNTERS
 # ==========================================
 
-base_exact_correct = 0
 finetuned_exact_correct = 0
-
-base_execution_correct = 0
 finetuned_execution_correct = 0
 
 gold_execution_failures = 0
-base_execution_failures = 0
 finetuned_execution_failures = 0
 
-base_time = 0
 finetuned_time = 0
 
 results = []
@@ -256,7 +234,7 @@ sample_indices = random.sample(
 actual_examples = len(sample_indices)
 
 print("\n" + "=" * 65)
-print("STARTING BASE VS FINE-TUNED EVALUATION")
+print("STARTING 2-EPOCH FINE-TUNED MODEL EVALUATION")
 print("=" * 65)
 
 print("Examples:", actual_examples)
@@ -271,7 +249,6 @@ for count, index in enumerate(sample_indices, start=1):
 
     sample = test_data[index]
 
-    # Retrieve original database ID
     db_id = original_test[index]["db_id"]
 
     db_path = find_database(db_id)
@@ -311,40 +288,7 @@ for count, index in enumerate(sample_indices, start=1):
 
 
     # --------------------------------------
-    # A. BASE MODEL GENERATION
-    # --------------------------------------
-
-    start_time = time.time()
-
-    with torch.inference_mode():
-
-        with model.disable_adapter():
-
-            base_output = model.generate(
-                input_ids=input_tensor,
-                attention_mask=attention_mask,
-                max_new_tokens=MAX_NEW_TOKENS,
-                do_sample=False,
-                pad_token_id=tokenizer.pad_token_id,
-                eos_token_id=tokenizer.eos_token_id
-            )
-
-    if device == "cuda":
-        torch.cuda.synchronize()
-
-    base_generation_time = time.time() - start_time
-    base_time += base_generation_time
-
-    base_sql = tokenizer.decode(
-        base_output[0][len(prompt_ids):],
-        skip_special_tokens=True
-    ).strip()
-
-    base_sql = clean_generated_sql(base_sql)
-
-
-    # --------------------------------------
-    # B. FINE-TUNED MODEL GENERATION
+    # A. FINE-TUNED MODEL GENERATION
     # --------------------------------------
 
     start_time = time.time()
@@ -363,8 +307,8 @@ for count, index in enumerate(sample_indices, start=1):
     if device == "cuda":
         torch.cuda.synchronize()
 
-    finetuned_generation_time = time.time() - start_time
-    finetuned_time += finetuned_generation_time
+    generation_time = time.time() - start_time
+    finetuned_time += generation_time
 
     finetuned_sql = tokenizer.decode(
         finetuned_output[0][len(prompt_ids):],
@@ -375,28 +319,20 @@ for count, index in enumerate(sample_indices, start=1):
 
 
     # --------------------------------------
-    # C. EXACT MATCH ACCURACY
+    # B. EXACT MATCH ACCURACY
     # --------------------------------------
-
-    base_exact_match = (
-        normalize_sql(base_sql)
-        == normalize_sql(expected_sql)
-    )
 
     finetuned_exact_match = (
         normalize_sql(finetuned_sql)
         == normalize_sql(expected_sql)
     )
 
-    if base_exact_match:
-        base_exact_correct += 1
-
     if finetuned_exact_match:
         finetuned_exact_correct += 1
 
 
     # --------------------------------------
-    # D. EXECUTE EXPECTED SQL
+    # C. EXECUTE EXPECTED SQL
     # --------------------------------------
 
     gold_ok, expected_rows, gold_error = execute_sql(
@@ -404,42 +340,16 @@ for count, index in enumerate(sample_indices, start=1):
         db_path
     )
 
-    base_execution_match = False
     finetuned_execution_match = False
-
-    base_execution_ok = False
     finetuned_execution_ok = False
-
-    base_error = ""
     finetuned_error = ""
 
     if gold_ok:
 
-        # Execute base model SQL
-        base_execution_ok, base_rows, base_error = execute_sql(
-            base_sql,
-            db_path
-        )
-
-        # Execute fine-tuned model SQL
         finetuned_execution_ok, finetuned_rows, finetuned_error = execute_sql(
             finetuned_sql,
             db_path
         )
-
-        if base_execution_ok:
-
-            base_execution_match = compare_execution_results(
-                expected_rows,
-                base_rows,
-                expected_sql
-            )
-
-            if base_execution_match:
-                base_execution_correct += 1
-
-        else:
-            base_execution_failures += 1
 
         if finetuned_execution_ok:
 
@@ -460,7 +370,7 @@ for count, index in enumerate(sample_indices, start=1):
 
 
     # --------------------------------------
-    # E. SAVE RESULTS
+    # D. SAVE RESULTS
     # --------------------------------------
 
     results.append({
@@ -469,32 +379,25 @@ for count, index in enumerate(sample_indices, start=1):
         "db_id": db_id,
 
         "expected_sql": expected_sql,
-        "base_sql": base_sql,
         "finetuned_sql": finetuned_sql,
 
-        "base_exact_match": base_exact_match,
         "finetuned_exact_match": finetuned_exact_match,
 
         "gold_execution_ok": gold_ok,
-
-        "base_execution_ok": base_execution_ok,
         "finetuned_execution_ok": finetuned_execution_ok,
 
-        "base_execution_match": base_execution_match,
         "finetuned_execution_match": finetuned_execution_match,
 
-        "base_execution_error": base_error,
         "finetuned_execution_error": finetuned_error,
         "gold_execution_error": gold_error,
 
-        "base_time": round(base_generation_time, 4),
-        "finetuned_time": round(finetuned_generation_time, 4)
+        "finetuned_time": round(generation_time, 4)
 
     })
 
 
     # --------------------------------------
-    # F. PRINT PROGRESS
+    # E. PRINT PROGRESS
     # --------------------------------------
 
     print("\n" + "=" * 75)
@@ -505,23 +408,17 @@ for count, index in enumerate(sample_indices, start=1):
     print("\nEXPECTED SQL:")
     print(expected_sql)
 
-    print("\nBASE MODEL SQL:")
-    print(base_sql)
-
-    print("\nFINE-TUNED MODEL SQL:")
+    print("\nFINE-TUNED SQL:")
     print(finetuned_sql)
 
     print("\nEXACT MATCH:")
-    print("Base:", base_exact_match)
     print("Fine-tuned:", finetuned_exact_match)
 
     print("\nEXECUTION:")
     print("Expected SQL executed:", gold_ok)
-    print("Base SQL executed:", base_execution_ok)
     print("Fine-tuned SQL executed:", finetuned_execution_ok)
 
     if gold_ok:
-        print("Base execution match:", base_execution_match)
         print("Fine-tuned execution match:", finetuned_execution_match)
     else:
         print("Gold SQL execution error:", gold_error)
@@ -531,9 +428,6 @@ for count, index in enumerate(sample_indices, start=1):
 # 10. FINAL ACCURACY
 # ==========================================
 
-base_exact_accuracy = (
-    base_exact_correct / actual_examples
-) * 100
 
 finetuned_exact_accuracy = (
     finetuned_exact_correct / actual_examples
@@ -543,20 +437,14 @@ valid_gold_examples = actual_examples - gold_execution_failures
 
 if valid_gold_examples > 0:
 
-    base_execution_accuracy = (
-        base_execution_correct / valid_gold_examples
-    ) * 100
-
     finetuned_execution_accuracy = (
         finetuned_execution_correct / valid_gold_examples
     ) * 100
 
 else:
-    base_execution_accuracy = 0
     finetuned_execution_accuracy = 0
 
 
-base_avg_time = base_time / actual_examples
 finetuned_avg_time = finetuned_time / actual_examples
 
 
@@ -565,25 +453,12 @@ finetuned_avg_time = finetuned_time / actual_examples
 # ==========================================
 
 print("\n" + "=" * 70)
-print("BASE MODEL VS FINE-TUNED MODEL")
+print("2-EPOCH FINE-TUNED MODEL EVALUATION")
 print("=" * 70)
 
 print("Total test examples:", actual_examples)
 print("Valid gold SQL executions:", valid_gold_examples)
 print("Gold SQL execution failures:", gold_execution_failures)
-
-print("\nBASE MODEL")
-print("-" * 40)
-
-print("Exact matches:", base_exact_correct)
-print(f"Exact match accuracy: {base_exact_accuracy:.2f}%")
-
-print("Execution matches:", base_execution_correct)
-print(f"Execution accuracy: {base_execution_accuracy:.2f}%")
-
-print("SQL execution failures:", base_execution_failures)
-print(f"Average generation time: {base_avg_time:.3f} seconds")
-
 
 print("\nFINE-TUNED MODEL")
 print("-" * 40)
@@ -597,25 +472,9 @@ print(f"Execution accuracy: {finetuned_execution_accuracy:.2f}%")
 print("SQL execution failures:", finetuned_execution_failures)
 print(f"Average generation time: {finetuned_avg_time:.3f} seconds")
 
-
-print("\nACCURACY IMPROVEMENT")
-print("-" * 40)
-
-print(
-    "Exact match improvement:",
-    f"{finetuned_exact_accuracy - base_exact_accuracy:+.2f} percentage points"
-)
-
-print(
-    "Execution accuracy improvement:",
-    f"{finetuned_execution_accuracy - base_execution_accuracy:+.2f} percentage points"
-)
-
-
 print("\nTOTAL GENERATION TIME")
 print("-" * 40)
 
-print(f"Base model: {base_time:.2f} seconds")
 print(f"Fine-tuned model: {finetuned_time:.2f} seconds")
 
 
@@ -623,7 +482,7 @@ print(f"Fine-tuned model: {finetuned_time:.2f} seconds")
 # 12. SAVE CSV RESULTS
 # ==========================================
 
-output_file = "base_vs_finetuned_execution_results.csv"
+output_file = "2epoch_finetuned_evaluation_results.csv"
 
 with open(
     output_file,

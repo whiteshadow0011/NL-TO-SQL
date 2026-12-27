@@ -5,6 +5,8 @@ function App() {
   const [question, setQuestion] = useState("");
   const [sql, setSql] = useState("");
   const [results, setResults] = useState([]);
+  const [rowCount, setRowCount] = useState(0);
+  const [corrected, setCorrected] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -15,6 +17,8 @@ function App() {
     setError("");
     setSql("");
     setResults([]);
+    setRowCount(0);
+    setCorrected(false);
 
     try {
       const response = await axios.post(
@@ -23,9 +27,13 @@ function App() {
       );
 
       setSql(response.data.sql);
-      setResults(response.data.results);
+      setResults(response.data.results || []);
+      setRowCount(response.data.rowCount || 0);
+      setCorrected(response.data.corrected || false);
+
     } catch (err) {
       setError(
+        err.response?.data?.error ||
         err.response?.data?.message ||
         err.response?.data?.detail ||
         err.message ||
@@ -83,55 +91,66 @@ function App() {
           </div>
         )}
 
-        <div className="mt-8 grid gap-6 md:grid-cols-2">
-          <div className="rounded-xl border border-slate-700 bg-slate-900 p-6">
-            <h3 className="mb-4 font-semibold">Generated SQL</h3>
-            {sql ? (
+        {sql && (
+          <div className="mt-8 grid gap-6 md:grid-cols-2">
+            <div className="rounded-xl border border-slate-700 bg-slate-900 p-6">
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h3 className="font-semibold">Generated SQL</h3>
+
+                {corrected && (
+                  <span className="rounded-full bg-blue-900 px-3 py-1 text-xs text-blue-300">
+                    Auto-corrected
+                  </span>
+                )}
+              </div>
+
               <pre className="overflow-x-auto whitespace-pre-wrap text-sm text-green-400">
                 {sql}
               </pre>
-            ) : (
-              <p className="text-sm text-slate-500">
-                Your generated SQL query will appear here.
-              </p>
-            )}
-          </div>
+            </div>
 
-          <div className="rounded-xl border border-slate-700 bg-slate-900 p-6">
-            <h3 className="mb-4 font-semibold">Query Results</h3>
+            <div className="rounded-xl border border-slate-700 bg-slate-900 p-6">
+              <div className="mb-4 flex items-center justify-between">
+                <h3 className="font-semibold">Query Results</h3>
+                <span className="text-sm text-slate-400">
+                  {rowCount} rows
+                </span>
+              </div>
 
-            {results.length > 0 ? (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-700">
-                      {Object.keys(results[0]).map((column) => (
-                        <th key={column} className="p-2 text-slate-400">
-                          {column}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {results.map((row, index) => (
-                      <tr key={index} className="border-b border-slate-800">
-                        {Object.values(row).map((value, i) => (
-                          <td key={i} className="p-2">
-                            {value === null ? "NULL" : String(value)}
-                          </td>
+              {results.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-700">
+                        {Object.keys(results[0]).map((column) => (
+                          <th key={column} className="p-2 text-slate-400">
+                            {column}
+                          </th>
                         ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p className="text-sm text-slate-500">
-                Your database results will appear here.
-              </p>
-            )}
+                    </thead>
+
+                    <tbody>
+                      {results.map((row, index) => (
+                        <tr key={index} className="border-b border-slate-800">
+                          {Object.values(row).map((value, i) => (
+                            <td key={i} className="p-2">
+                              {value === null ? "NULL" : String(value)}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="text-sm text-slate-500">
+                  Query executed successfully, but returned no rows.
+                </p>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </main>
     </div>
   );

@@ -208,20 +208,25 @@ def create_correction_prompt(question, schema, incorrect_sql, error_message):
     schema_text = json.dumps(schema, indent=2)
 
     system_message = """
-    You are an expert SQL debugging and correction assistant.
+        You are an SQL error correction assistant.
 
-    Your task is to correct an invalid SQL query.
+        Your task is to correct the provided SQL query using the
+        database schema, original question, and database error.
 
-    Follow these rules:
-    1. Use only tables and columns present in the provided schema.
-    2. Correct all invalid table and column references.
-    3. Fix SQL syntax errors.
-    4. Preserve the original question's intended meaning.
-    5. Use correct table aliases and JOIN conditions.
-    6. Use single quotes for string values.
-    7. Do not invent tables or columns.
-    8. Return only the corrected SQL query.
-    9. Do not include explanations, Markdown, or code fences.
+        STRICT RULES:
+
+        1. Use ONLY tables and columns explicitly present in the schema.
+        2. Fix the specific error reported in the error message.
+        3. Make the MINIMUM changes necessary to correct the SQL.
+        4. Preserve the original query structure wherever possible.
+        5. Do NOT introduce unnecessary tables or JOIN operations.
+        6. Do NOT change valid WHERE conditions or filters.
+        7. Do NOT change the intended meaning of the original question.
+        8. Use the correct column names from the schema.
+        9. Use single quotes for SQL string values.
+        10. Ensure all table aliases and column references are valid.
+        11. Return ONLY the corrected SQL query.
+        12. Do not include explanations, Markdown, or code fences.
     """
 
     user_message = f"""

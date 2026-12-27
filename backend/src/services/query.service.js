@@ -2,6 +2,14 @@ import pool from "../config/db.js";
 import { parse } from "pgsql-ast-parser";
 import { getDatabaseSchema } from "./schema.service.js";
 
+
+export const normalizeSQLQuotes = (sql) => {
+    return sql.replace(
+        /"([^"]*)"/g,
+        (match, value) => `'${value.replace(/'/g, "''")}'`
+    );
+};
+
 // Validate generated SQL
 export const validateSQL = (sql) => {
     if (!sql || typeof sql !== "string" || !sql.trim()) {
@@ -218,6 +226,8 @@ export const validateSchema = async (sql) => {
 
 // Execute validated SQL safely
 export const executeSQL = async (sql) => {
+    // const normalizedSQL = normalizeSQLQuotes(sql);
+
     const validatedQuery = validateSQL(sql);
 
     await validateSchema(validatedQuery);
